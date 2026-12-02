@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/silbot-core", "crates/silbot-cli"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

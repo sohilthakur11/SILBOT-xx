@@ -1,0 +1,121 @@
+/* Planar paper-model page. Builds on styles.css (same panel, same theme tokens). */
+:root {
+  --p-cont: #0284c7;
+  --p-exp: #94a3b8;
+  --p-hole: rgba(245, 158, 11, 0.38);
+  --p-hole-edge: #d97706;
+  --p-lead: #10b981;
+  --p-node: #cbd5e1;
+  --p-select: #ef4444;
+  --p-input-bg: #ffffff;
+}
+body.dark-mode {
+  --p-cont: #38bdf8;
+  --p-exp: #64748b;
+  --p-hole: rgba(245, 158, 11, 0.30);
+  --p-hole-edge: #fbbf24;
+  --p-lead: #34d399;
+  --p-node: #334155;
+  --p-select: #f87171;
+  --p-input-bg: #0f172a;
+}
+
+body.planar { overflow: hidden; }
+
+#lattice {
+  position: absolute;
+  inset: 0 320px 0 0;
+  width: calc(100vw - 320px);
+  height: 100vh;
+  display: block;
+  cursor: pointer;
+}
+body.editing #lattice { cursor: crosshair; }
+
+#legend {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+#legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
+.sw.cont { background: var(--p-cont); }
+.sw.exp { background: var(--p-exp); width: 20px; border-radius: 6px; }
+.sw.hole { background: var(--p-hole); border: 1px solid var(--p-hole-edge); }
+.sw.semi { border: 1.5px dashed var(--p-exp); }
+.sw.lead { background: var(--p-cont); box-shadow: 0 0 0 2.5px var(--p-lead); }
+
+/* panel scrolls on this page: it holds more controls than the 3D one */
+body.planar #ui-overlay { overflow-y: auto; gap: 10px; }
+body.planar #ui-overlay p.model-note { font-size: 12.5px; line-height: 1.45; }
+.model-note a { color: var(--text-heading); }
+
+details summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-main);
+  margin-bottom: 8px;
+}
+label { font-size: 12px; color: var(--text-muted); display: flex; flex-direction: column; gap: 3px; }
+label.row { margin-bottom: 8px; }
+.row2, .row3 { display: grid; gap: 8px; margin-bottom: 8px; }
+.row2 { grid-template-columns: 1fr 1fr; }
+.row3 { grid-template-columns: 1fr 1fr 1fr; }
+select, input[type="number"], textarea {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-main);
+  background: var(--p-input-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 5px;
+  padding: 5px 6px;
+  min-width: 0;
+}
+textarea { width: 100%; box-sizing: border-box; font-family: 'Courier New', Courier, monospace; margin-bottom: 8px; resize: vertical; }
+input[type="range"] { width: 100%; }
+:is(button, select, input, textarea, summary):focus-visible { outline: 2px solid var(--text-heading); outline-offset: 2px; }
+
+.btn { background: var(--text-heading); }
+.btn.secondary { background: var(--theme-btn-bg); color: var(--text-main); border: 1px solid var(--border-color); }
+.btn.secondary[aria-pressed="true"] { background: var(--p-select); color: #fff; border-color: transparent; }
+.run-controls .btn-group { margin-bottom: 10px; }
+
+.msg { min-height: 1em; font-size: 12px !important; color: var(--p-select) !important; }
+
+.status {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 12px;
+  margin: 0;
+  font-size: 13px;
+}
+.status dt { color: var(--text-muted); }
+.status dd { margin: 0; color: var(--text-main); font-variant-numeric: tabular-nums; }
+.verdict { font-weight: 600; min-height: 1.2em; }
+.verdict.ok { color: var(--p-lead) !important; }
+.verdict.bad { color: var(--p-select) !important; }
+
+.inspector h2 { font-size: 14px; margin: 4px 0 6px; color: var(--text-main); }
+.inspector .hint { font-size: 12px !important; }
+#insp-canvas { display: block; margin: 4px auto 8px; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 12.5px; margin: 0; }
+.facts dt { color: var(--text-muted); }
+.facts dd { margin: 0; color: var(--text-main); }
+
+@media (max-width: 768px) {
+  #lattice { inset: 0 0 50vh 0; width: 100vw; height: 50vh; }
+  body.planar #ui-overlay { height: 50vh; }
+  #legend { bottom: calc(50vh + 8px); }
+  /* styles.css hides the first panel paragraph on phones; keep the model note */
+  body.planar #ui-overlay > p.model-note { display: block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}

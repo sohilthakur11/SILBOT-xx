@@ -1,0 +1,13 @@
+[package]
+name = "silbot-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Command-line runner for the SILBOT simulator (planar CHLE/LESC and 3D cavity fill)"
+license = "MIT"
+
+[[bin]]
+name = "silbot"
+path = "src/main.rs"
+
+[dependencies]
+silbot-core = { path = "../silbot-core" }

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SILBOT — planar paper model (CHLE / LESC)</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/planar.css">
+</head>
+<body class="planar">
+  <canvas id="lattice" aria-label="Particle configuration on the triangular lattice"></canvas>
+
+  <div id="legend" aria-hidden="true">
+    <span><i class="sw cont"></i>contracted</span>
+    <span><i class="sw exp"></i>expanded</span>
+    <span><i class="sw hole"></i>hole node (in)</span>
+    <span><i class="sw semi"></i>semi-occupied</span>
+    <span><i class="sw lead"></i>leader</span>
+  </div>
+
+  <aside id="ui-overlay" class="side-panel">
+    <div class="header-container">
+      <h1>SILBOT planar model</h1>
+      <button id="btn-theme" class="theme-toggle" type="button">🌙 Dark</button>
+    </div>
+
+    <p class="model-note">
+      The paper’s model: particles on a flat triangular lattice, no memory beyond
+      contracted/expanded, no communication, 2-hop vision, fully asynchronous.
+      Hole sensing (exterior awareness) is supplied by the simulator.
+      This is separate from the <a href="index.html">3D cavity demo</a>, which does not run CHLE.
+    </p>
+
+    <details open>
+      <summary>Configuration</summary>
+      <label class="row">Start shape
+        <select id="sel-spec"></select>
+      </label>
+      <div id="random-opts" class="row3" hidden>
+        <label>Particles <input id="rnd-n" type="number" min="3" max="2000" value="80"></label>
+        <label>Holes <input id="rnd-h" type="number" min="0" max="500" value="8"></label>
+        <label>Shape seed <input id="rnd-s" type="number" min="0" value="2"></label>
+      </div>
+      <textarea id="custom-spec" rows="5" spellcheck="false" hidden
+        placeholder=" o o&#10;o . o&#10; o o"></textarea>
+      <div class="row2">
+        <label>Algorithm
+          <select id="sel-algo">
+            <option value="chle">CHLE (Alg. 2)</option>
+            <option value="lesc">LESC (Alg. 1)</option>
+          </select>
+        </label>
+        <label>Scheduler
+          <select id="sel-sched">
+            <option value="async">Asynchronous</option>
+            <option value="seq">Sequential</option>
+          </select>
+        </label>
+      </div>
+      <div class="row2">
+        <label>Schedule seed <input id="in-seed" type="number" min="0" value="1"></label>
+        <label>Act delay <input id="in-delay" type="number" min="0" max="50" value="0" title="Asynchronous only: each committed action is deferred with probability k/(k+1)"></label>
+      </div>
+      <div class="row2">
+        <label>Hole walls
+          <select id="sel-walls">
+            <option value="occupied">All particles</option>
+            <option value="contracted">Contracted only</option>
+          </select>
+        </label>
+        <label>Contract into
+          <select id="sel-contract">
+            <option value="any-empty">Any empty node</option>
+            <option value="in-only">Hole nodes only</option>
+          </select>
+        </label>
+      </div>
+      <div class="btn-group">
+        <button class="btn" id="btn-apply" type="button">Load</button>
+        <button class="btn secondary" id="btn-edit" type="button" aria-pressed="false">Edit shape</button>
+        <button class="btn secondary" id="btn-copy" type="button">Copy shape</button>
+      </div>
+      <p id="msg" class="msg" role="status"></p>
+    </details>
+
+    <div class="run-controls">
+      <div class="btn-group">
+        <button class="btn" id="btn-step" type="button" title="One event (a Look or an Act)">Step</button>
+        <button class="btn" id="btn-play" type="button">Play</button>
+        <button class="btn" id="btn-end" type="button">Run to end</button>
+      </div>
+      <label class="row">Speed <input id="speed" type="range" min="1" max="200" value="8"></label>
+      <label class="row">Replay
+        <input id="replay" type="range" min="0" max="0" value="0" step="1">
+      </label>
+    </div>
+
+    <dl id="status" class="status"></dl>
+    <p id="verdict" class="verdict" role="status"></p>
+
+    <section id="inspector" class="inspector">
+      <h2>Particle view</h2>
+      <p class="hint">Click a particle to see exactly what it senses and which line of the algorithm fires.</p>
+      <div id="insp-body" hidden>
+        <canvas id="insp-canvas" width="220" height="190" aria-label="Two-hop neighbourhood"></canvas>
+        <dl id="insp-facts" class="facts"></dl>
+      </div>
+    </section>
+
+    <div class="developer-signature">Developed by Sohil Dangi</div>
+  </aside>
+
+  <script type="module" src="js/planar.js"></script>
+</body>
+</html>

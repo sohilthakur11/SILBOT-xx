@@ -1,0 +1,282 @@
+//! `silbot` — command-line runner for the SILBOT simulator.
+//!
+//!   silbot presets
+//!   silbot show  SPEC [options]          every particle's view and eligible move
+//!   silbot run   SPEC [options] [--json] [--trace FILE] [--final]
+//!   silbot sweep SPEC --seeds A..B [options] [--json]
+//!   silbot cavity3d [--size big|small] [--seed N] [--funnels K]
+//!
+//! SPEC: a preset name, `random:N,H,SEED`, `file:PATH` (ASCII art or q,r list),
+//! or inline `q,r` coordinates.
+
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+
+use silbot_core::planar::lattice::DIRS;
+use silbot_core::planar::sim::{Options, PlanarSim, Status};
+use silbot_core::planar::spec;
+use silbot_core::planar::view::Cell;
+use silbot_core::planar::{Algo, ContractRule, Sched, Walls};
+
+const USAGE: &str = "\
+usage:
+  silbot presets
+  silbot show  SPEC [options]
+  silbot run   SPEC [options] [--json] [--trace FILE] [--final]
+  silbot sweep SPEC --seeds A..B [options] [--json]
+  silbot cavity3d [--size big|small] [--seed N] [--funnels K]
+
+SPEC     preset name | random:N,H,SEED | file:PATH | \"q,r q,r ...\"
+options  --algo chle|lesc            (default chle)
+         --sched async|seq           (default async: Look and Act are separate events)
+         --seed N                    (default 1; orientations + schedule)
+         --walls occupied|contracted (default occupied: what bounds a hole)
+         --contract any-empty|in-only (default any-empty: when an expanded particle contracts)
+         --delay K                   (async only, default 0: defer each Act with prob. K/(K+1))
+         --max-rounds N              (default 4n^2+100)";
+
+struct Args {
+    pos: Vec<String>,
+    flags: BTreeMap<String, String>,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut pos = Vec::new();
+    let mut flags = BTreeMap::new();
+    let mut it = std::env::args().skip(1).peekable();
+    while let Some(a) = it.next() {
+        if let Some(name) = a.strip_prefix("--") {
+            let boolean = matches!(name, "json" | "final" | "help");
+            let v = if boolean { "true".to_string() } else { it.next().ok_or(format!("--{name} needs a value"))? };
+            flags.insert(name.to_string(), v);
+        } else {
+            pos.push(a);
+        }
+    }
+    Ok(Args { pos, flags })
+}
+
+fn load_spec(s: &str) -> Result<(Vec<(i32, i32)>, String), String> {
+    if let Some(path) = s.strip_prefix("file:") {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+        return Ok((spec::parse(&text)?, s.to_string()));
+    }
+    Ok((spec::parse(s)?, s.to_string()))
+}
+
+fn options(a: &Args) -> Result<Options, String> {
+    let get = |k: &str| a.flags.get(k).map(String::as_str);
+    let algo = match get("algo") {
+        None => Algo::Chle,
+        Some(v) => Algo::parse(v).ok_or(format!("unknown --algo {v}"))?,
+    };
+    let mut o = Options::new(algo);
+    if let Some(v) = get("sched") {
+        o.sched = Sched::parse(v).ok_or(format!("unknown --sched {v}"))?;
+    }
+    if let Some(v) = get("seed") {
+        o.seed = v.parse().map_err(|_| format!("bad --seed {v}"))?;
+    }
+    if let Some(v) = get("walls") {
+        o.walls = Walls::parse(v).ok_or(format!("unknown --walls {v}"))?;
+    }
+    if let Some(v) = get("contract") {
+        o.contract = ContractRule::parse(v).ok_or(format!("unknown --contract {v}"))?;
+    }
+    if let Some(v) = get("delay") {
+        o.delay = v.parse().map_err(|_| format!("bad --delay {v}"))?;
+    }
+    if let Some(v) = get("max-rounds") {
+        o.max_rounds = v.parse().map_err(|_| format!("bad --max-rounds {v}"))?;
+    }
+    Ok(o)
+}
+
+fn draw(sim: &mut PlanarSim) -> String {
+    let holes = sim.hole_set().clone();
+    let semi = sim.semi_occupied();
+    let parts = sim.particles().to_vec();
+    let mut nodes: Vec<(i32, i32)> = parts.iter().map(|p| p.node).collect();
+    nodes.extend(holes.iter().copied());
+    let lookup = |h: (i32, i32)| {
+        if let Some(p) = parts.iter().find(|p| p.node == h) {
+            return Some(if p.exp.is_some() { 'e' } else { 'o' });
+        }
+        if holes.contains(&h) {
+            return Some('*');
+        }
+        if semi.contains(&h) {
+            return Some('+');
+        }
+        Some('.')
+    };
+    spec::render_art(nodes.into_iter(), lookup)
+}
+
+fn print_status(st: &Status) {
+    println!("result       : {}", st.verdict());
+    println!("finished     : {:?} after {} events, {} rounds", st.finish, st.events, st.rounds);
+    println!("particles    : {} ({} expanded)", st.particles, st.expanded);
+    println!("leaders      : {:?} (in Π: {})", st.contracted, st.leaders_in_pi);
+    println!("hole nodes   : {} (compacted: {})", st.in_nodes, st.compacted);
+    println!("connectivity : {} violation(s){}", st.violations,
+        st.first_violation.as_ref().map(|v| format!(", first at event {}: {}", v.event, v.what)).unwrap_or_default());
+    println!("moves        : {} expansions, {} contractions, {} blocked expansions", st.expansions, st.contractions, st.blocked_expansions);
+    if st.line9_anomalies > 0 {
+        println!("note         : line 9 saw >1 hole node {} time(s)", st.line9_anomalies);
+    }
+}
+
+fn cmd_show(a: &Args) -> Result<(), String> {
+    let spec_s = a.pos.get(1).ok_or("show needs SPEC")?;
+    let (nodes, _) = load_spec(spec_s)?;
+    let mut sim = PlanarSim::new(nodes, options(a)?)?;
+    println!("legend: o contracted, e expanded, * hole (in), + semi-occupied, . exterior (out)");
+    println!("directions (global, axial q,r): {}", DIRS.iter().enumerate().map(|(i, d)| format!("{i}={d:?}")).collect::<Vec<_>>().join(" "));
+    println!("{}", draw(&mut sim));
+    println!("{:>3} {:>9}  {:<26} {:<5} {:<4} {}", "p", "node", "neighbours d0..d5 (global)", "conn", "inΠ", "decision");
+    for i in 0..sim.particles().len() {
+        let p = sim.particles()[i].clone();
+        let an = sim.analyse(i);
+        // neighbour labels in GLOBAL order for readability
+        let v = sim.view_of(i);
+        let labels: String = (0..6u8)
+            .map(|g| v.nb(p.orient.to_local_dir(g)).letter())
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let dec = match an.decision {
+            None => format!("stay — {}", an.reason),
+            Some(d) => match d.action {
+                silbot_core::planar::rules::LocalAction::Expand(l) => {
+                    format!("expand d{} — {}", p.orient.to_global_dir(l), an.reason)
+                }
+                silbot_core::planar::rules::LocalAction::Contract => format!("contract — {}", an.reason),
+            },
+        };
+        println!("{:>3} {:>9}  {:<26} {:<5} {:<4} {}", i, format!("{:?}", p.node), labels, an.connected, an.in_pi, dec);
+        let _ = Cell::Cont;
+    }
+    Ok(())
+}
+
+fn cmd_run(a: &Args) -> Result<bool, String> {
+    let spec_s = a.pos.get(1).ok_or("run needs SPEC")?;
+    let (nodes, label) = load_spec(spec_s)?;
+    let mut o = options(a)?;
+    let trace = a.flags.get("trace").cloned();
+    o.record = trace.is_some();
+    let mut sim = PlanarSim::new(nodes, o)?;
+    let st = sim.run(None);
+    if let Some(path) = trace {
+        std::fs::write(&path, sim.trace_json(&label)).map_err(|e| format!("{path}: {e}"))?;
+        eprintln!("trace written to {path} ({} events)", st.events);
+    }
+    if a.flags.contains_key("json") {
+        println!("{}", st.to_json());
+    } else {
+        let o = &sim.opts;
+        println!("SILBOT planar · {} · {} scheduler · seed {} · walls={} · contract={}",
+            o.algo.name().to_uppercase(), o.sched.name(), o.seed, o.walls.name(), o.contract.name());
+        print_status(&st);
+        if a.flags.contains_key("final") {
+            println!("\n{}", draw(&mut sim));
+        }
+    }
+    Ok(st.success())
+}
+
+fn cmd_sweep(a: &Args) -> Result<bool, String> {
+    let spec_s = a.pos.get(1).ok_or("sweep needs SPEC")?;
+    let seeds = a.flags.get("seeds").map(String::as_str).unwrap_or("1..20");
+    let (s0, s1) = seeds.split_once("..").ok_or("--seeds must look like A..B")?;
+    let (s0, s1): (u64, u64) = (s0.parse().map_err(|_| "bad seed")?, s1.parse().map_err(|_| "bad seed")?);
+    let (nodes, _) = load_spec(spec_s)?;
+    let mut ok = 0;
+    let mut verdicts: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let (mut ev, mut rd) = (Vec::new(), Vec::new());
+    for seed in s0..=s1 {
+        let mut o = options(a)?;
+        o.seed = seed;
+        let mut sim = PlanarSim::new(nodes.clone(), o)?;
+        let st = sim.run(None);
+        if a.flags.contains_key("json") {
+            println!("{{\"seed\":{seed},\"status\":{}}}", st.to_json());
+        }
+        if st.success() {
+            ok += 1;
+        }
+        ev.push(st.events);
+        rd.push(st.rounds);
+        verdicts.entry(st.verdict()).or_default().push(seed);
+    }
+    let total = s1 - s0 + 1;
+    if !a.flags.contains_key("json") {
+        let o = options(a)?;
+        println!("{spec_s} · {} · {} · walls={} · contract={} · {} particles",
+            o.algo.name().to_uppercase(), o.sched.name(), o.walls.name(), o.contract.name(), nodes.len());
+        println!("success {ok}/{total}   events min/max {}/{}   rounds min/max {}/{}",
+            ev.iter().min().unwrap(), ev.iter().max().unwrap(), rd.iter().min().unwrap(), rd.iter().max().unwrap());
+        for (v, s) in &verdicts {
+            let shown: Vec<String> = s.iter().take(10).map(|x| x.to_string()).collect();
+            println!("  {:<40} {:>4}  seeds {}{}", v, s.len(), shown.join(","), if s.len() > 10 { ",…" } else { "" });
+        }
+    }
+    Ok(ok == total)
+}
+
+fn cmd_cavity3d(a: &Args) -> Result<bool, String> {
+    use silbot_core::config::CavitySize;
+    use silbot_core::Simulator;
+    let size = CavitySize::parse(a.flags.get("size").map(String::as_str).unwrap_or("big"));
+    let seed: u64 = a.flags.get("seed").map_or(Ok(1), |s| s.parse()).map_err(|_| "bad --seed")?;
+    let funnels: usize = a.flags.get("funnels").map_or(Ok(1), |s| s.parse()).map_err(|_| "bad --funnels")?;
+    let mut sim = Simulator::new(size, seed);
+    let placed = sim.place_default_funnels(funnels);
+    sim.set_auto_fill(true);
+    let mut frames = 0u64;
+    while !sim.is_simulation_complete() && frames < 2_000_000 {
+        sim.update(1.0 / 60.0);
+        frames += 1;
+    }
+    println!("3D cavity fill (gravity-driven demo; NOT the paper's CHLE)");
+    println!("size {} · seed {seed} · funnels {placed}", size.name());
+    println!("complete {} after {frames} frames of 1/60 s simulated time", sim.is_simulation_complete());
+    println!("particles packed {}", sim.solidified_count());
+    Ok(sim.is_simulation_complete())
+}
+
+fn main() -> ExitCode {
+    let a = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("error: {e}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let res = match a.pos.first().map(String::as_str) {
+        Some("presets") => {
+            for (n, d) in spec::PRESETS {
+                println!("{n:<12} {d}");
+            }
+            println!("{:<12} {}", "random:N,H,S", "N-node random blob, up to H interior nodes removed, seed S");
+            Ok(true)
+        }
+        Some("show") => cmd_show(&a).map(|_| true),
+        Some("run") => cmd_run(&a),
+        Some("sweep") => cmd_sweep(&a),
+        Some("cavity3d") => cmd_cavity3d(&a),
+        _ => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+    };
+    match res {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(2)
+        }
+    }
+}

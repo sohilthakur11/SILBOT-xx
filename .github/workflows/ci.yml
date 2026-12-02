@@ -1,0 +1,26 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Rust tests (3D model + planar CHLE/LESC)
+        run: cd rust && cargo test --release
+      - name: Build CLI
+        run: cd rust && cargo build --release -p silbot-cli
+      - name: Build Wasm
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.100 --locked
+          cd rust && cargo build -p silbot-core --lib --release --target wasm32-unknown-unknown
+          wasm-bindgen target/wasm32-unknown-unknown/release/silbot_core.wasm --out-dir ../web/pkg --target web
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Native vs Wasm parity
+        run: node tests/wasm-parity.mjs
+      - name: Committed web/pkg is up to date
+        run: git diff --exit-code -- web/pkg/silbot_core.js web/pkg/silbot_core.d.ts

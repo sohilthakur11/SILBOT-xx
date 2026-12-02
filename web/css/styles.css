@@ -106,6 +106,9 @@ body {
 .log-entry { margin-bottom: 6px; border-bottom: 1px solid var(--border-color); padding-bottom: 4px; word-wrap: break-word; }
 .log-time { color: var(--text-muted); margin-right: 5px; font-weight: bold; }
 
+/* --- LINK TO THE PLANAR PAPER-MODEL PAGE --- */
+.mode-link a { color: var(--text-heading); font-weight: bold; }
+
 /* --- DEVELOPER SIGNATURE --- */
 .developer-signature {
   text-align: center;

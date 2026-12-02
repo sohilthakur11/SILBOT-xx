@@ -21,6 +21,8 @@
     <p><strong>Shift + Click</strong> on the top of the structure to place a funnel, or use the buttons.</p>
     <hr class="divider">
     
+    <p class="mode-link">This 3D demo is gravity-driven cavity filling and does not run the paper’s algorithm.
+      <a href="planar.html">Open the planar paper model (CHLE)</a>.</p>
     <div class="stats-container">
         <p>Active Agents: <span id="agent-count" class="stat">0</span></p>
         <p>Solidified Walls: <span id="sim-step" class="stat">0</span></p>
@@ -58,13 +60,7 @@
     </div>
   </div>
 
-  <script src="js/config.js"></script>
-  <script src="js/lattice.js"></script>
-  <script src="js/agent.js"></script>
-  <script src="js/simulator.js"></script>
-  <script src="js/structure.js"></script>
-  <script src="js/ui.js"></script>
-  <script src="js/scene.js"></script>
-  <script src="js/main.js"></script>
+  <!-- All simulation logic is Rust/WebAssembly; main.js loads it. -->
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

@@ -1,0 +1,14 @@
+[package]
+name = "silbot-core"
+version = "0.1.0"
+edition = "2021"
+description = "SILBOT programmable-matter simulation core (compiled to WebAssembly)"
+license = "MIT"
+
+[lib]
+# cdylib -> the .wasm file for the browser; rlib -> lets `cargo test` run natively.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Pinned exactly: the wasm-bindgen CLI used to build must be the same version.
+wasm-bindgen = "=0.2.100"
