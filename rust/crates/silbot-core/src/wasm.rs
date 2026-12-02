@@ -103,6 +103,23 @@ impl SilbotEngine {
     pub fn solidified_count(&self) -> u32 {
         self.sim.solidified_count()
     }
+    /// Number of completed rounds. A round lasts as long as one expansion or
+    /// contraction, so every particle can act once in it.
+    pub fn round_number(&self) -> u32 {
+        self.sim.round_number()
+    }
+    /// The last completed round: [round number, particles that expanded in
+    /// it, particles that contracted in it, expanded particles at its end,
+    /// contracted particles at its end].
+    pub fn last_round(&self) -> Vec<u32> {
+        let r = self.sim.last_round();
+        vec![r.number, r.expanded, r.contracted, r.expanded_now, r.contracted_now]
+    }
+    /// State counts ordered as contracted, expanding, waiting,
+    /// finishing expansion, contracting, and solidified.
+    pub fn state_counts(&self) -> Vec<u32> {
+        self.sim.state_counts().to_vec()
+    }
 
     // ---- per-frame read-back -------------------------------------------------
 
@@ -261,6 +278,11 @@ impl PlanarEngine {
     }
     pub fn last_event_json(&self) -> String {
         self.sim.last_event().map_or("null".into(), |e| e.to_json())
+    }
+    /// The most recently ended round: its moves and the configuration when it
+    /// ended ("null" before the first round ends).
+    pub fn last_round_json(&self) -> String {
+        self.sim.last_round().map_or("null".into(), |r| r.to_json())
     }
 
     /// Everything particle `i` senses and decides, for the inspector.

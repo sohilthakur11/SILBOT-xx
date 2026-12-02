@@ -44,6 +44,10 @@ pub struct Agent {
     pub source: Cell,
     pub target: Cell,
     pub was_blocked: bool,
+    /// Cell this particle will expand toward once another particle is
+    /// expanded toward it (it is "pointed"). Set when a push chain is
+    /// planned; cleared the moment the expansion starts.
+    pub planned: Option<Cell>,
     pub state: AgentState,
     pub progress: f64,
 }
@@ -57,13 +61,20 @@ impl Agent {
             source: cell,
             target: cell,
             was_blocked: false,
+            planned: None,
             state: AgentState::Contracted,
             progress: 0.0,
         }
     }
 
+    /// Contracted and not already part of a push chain.
     pub fn is_idle(&self) -> bool {
-        self.state == AgentState::Contracted
+        self.state == AgentState::Contracted && self.planned.is_none()
+    }
+
+    /// Occupies a node and an edge (the paper's "expanded" state).
+    pub fn is_expanded(&self) -> bool {
+        !matches!(self.state, AgentState::Contracted | AgentState::Solidified)
     }
 
     /// `target_occupied`: is anyone in the target cell right now?
@@ -71,6 +82,7 @@ impl Agent {
         if self.state != AgentState::Contracted {
             return false;
         }
+        self.planned = None;
         self.target = target;
         self.source = self.pos;
         self.was_blocked = target_occupied;
@@ -112,7 +124,9 @@ impl Agent {
         }
 
         self.progress += dt * AGENT_SPEED * 2.0;
-        if self.progress < 1.0 {
+        // Tolerance so an action lasting exactly one step is not cut short by
+        // floating-point rounding.
+        if self.progress < 1.0 - 1e-9 {
             return None;
         }
         self.progress = 1.0;

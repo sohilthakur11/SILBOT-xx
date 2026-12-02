@@ -228,14 +228,37 @@ function renderInspector(d) {
 
 // ------------------------------------------------------------ status
 
+// One scheduler event in words (for stepping and replay).
+function describeEvent(e) {
+  if (!e) return 'none yet';
+  const who = `#${e.i} · particle ${e.p}`;
+  switch (e.kind) {
+    case 'look':
+      if (!e.decision) return `${who} looks: no rule applies, stays`;
+      return `${who} looks: will ${e.decision === 'contract' ? 'contract' : `expand toward d${e.decision.expand}`} (${e.rule})`;
+    case 'expand': return `${who} expands toward d${e.dir} (${e.rule})`;
+    case 'expand-blocked': return `${who} cannot expand toward d${e.dir}: that edge is already taken`;
+    case 'contract': return `${who} contracts from (${e.from}) into (${e.to})`;
+    case 'contract-blocked': return `${who} cannot contract into (${e.to}): node occupied, stays expanded`;
+    default: return `${who} ${e.kind}`;
+  }
+}
+
+function describeRound(r) {
+  if (!r) return 'none finished yet';
+  return `#${r.round}${r.complete ? '' : ' (cut short)'}: ${r.expansions} expanded, ${r.contractions} contracted`
+    + `${r.blocked_expansions + r.blocked_contractions ? `, ${r.blocked_expansions + r.blocked_contractions} blocked` : ''}`;
+}
+
 function updateStatus() {
   const st = JSON.parse(engine.status_json());
   const items = [
     ['Events', engine.events()],
     ['Rounds', engine.rounds()],
-    ['Particles', `${st.particles} (${st.expanded} expanded)`],
-    ['Contracted', st.leaders.length],
+    ['Particles', `${st.particles}: ${st.particles - st.expanded} contracted, ${st.expanded} expanded`],
     ['Hole nodes', st.in_nodes],
+    ['Last round', describeRound(JSON.parse(engine.last_round_json()))],
+    ['Last event', describeEvent(JSON.parse(engine.last_event_json()))],
     ['Connectivity breaks', st.connectivity_violations],
   ];
   ui.status.replaceChildren(...items.flatMap(([k, v]) => {

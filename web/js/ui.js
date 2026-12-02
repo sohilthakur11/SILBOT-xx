@@ -13,6 +13,19 @@ export function setupUI({ engine, scene, camera, structureMesh }) {
   const btnSmall = document.getElementById('btn-size-small');
   const stepEl = document.getElementById('sim-step');
   const countEl = document.getElementById('agent-count');
+  const roundEl = document.getElementById('round-number');
+  const expandedEl = document.getElementById('round-expanded');
+  const contractedEl = document.getElementById('round-contracted');
+  const nowExpandedEl = document.getElementById('now-expanded');
+  const nowContractedEl = document.getElementById('now-contracted');
+  // Phases of an expanded particle, in engine.state_counts() order 1..4.
+  const phaseEls = [
+    document.getElementById('state-expanding'),
+    document.getElementById('state-waiting'),
+    document.getElementById('state-finishing-expansion'),
+    document.getElementById('state-contracting'),
+  ];
+  const MAX_LOG_ENTRIES = 300;
 
   const raycaster = new THREE.Raycaster();
   const mouse = new THREE.Vector2();
@@ -41,6 +54,8 @@ export function setupUI({ engine, scene, camera, structureMesh }) {
     stamp.textContent = `[${time}]`;
     div.append(stamp, ` ${message}`);
     eventLog.appendChild(div);
+    // One line is logged per round, so drop the oldest lines on long runs.
+    while (eventLog.childElementCount > MAX_LOG_ENTRIES) eventLog.firstElementChild.remove();
     eventLog.scrollTop = eventLog.scrollHeight;
   }
 
@@ -133,6 +148,16 @@ export function setupUI({ engine, scene, camera, structureMesh }) {
     drainEngineLogs();
     stepEl.innerText = engine.solidified_count();
     countEl.innerText = engine.agent_count();
+    roundEl.innerText = engine.round_number();
+    // Last completed round: [number, expanded, contracted, ...].
+    const last = engine.last_round();
+    expandedEl.innerText = last[1];
+    contractedEl.innerText = last[2];
+    // Live states: [contracted, expanding, waiting, finishing, contracting, solidified].
+    const counts = engine.state_counts();
+    nowContractedEl.innerText = counts[0];
+    nowExpandedEl.innerText = counts[1] + counts[2] + counts[3] + counts[4];
+    phaseEls.forEach((el, i) => { el.innerText = counts[i + 1]; });
   }
 
   return { refresh, logMessage };

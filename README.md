@@ -53,18 +53,33 @@ cd rust && cargo build --release
 ./target/release/silbot show ring6                 # each particle's view and eligible move
 ./target/release/silbot run hex3-hole7 --final     # one run, final picture
 ./target/release/silbot run annulus --seed 4 --trace annulus4.json
+./target/release/silbot run hex3-hole7 --seed 2 --progress   # per-round compaction status
+./target/release/silbot run annulus --max-steps 500 --rounds annulus.csv
 ./target/release/silbot sweep annulus --seeds 1..100 --sched seq
 ```
 
 Options: `--algo chle|lesc`, `--sched async|seq` (async = Look and Act are
 separate events), `--seed N`, `--delay K` (async: defer Acts for staler views),
 `--walls occupied|contracted`, `--contract any-empty|in-only`,
-`--max-rounds N`. Configurations: a preset, `random:N,H,SEED`, `file:PATH`
+`--max-rounds N`, `--max-steps N` (stop after N scheduler events, i.e. Looks
+and Acts). Configurations: a preset, `random:N,H,SEED`, `file:PATH`
 (ASCII art or `q,r` list) or inline `"q,r q,r ..."`.
+
+Exports from `run`: `--trace FILE` (JSON: options, initial configuration,
+every particle event, one compaction-status row per round, final status),
+`--rounds FILE` (the per-round rows as CSV), `--progress` (prints them) and
+`--json` (final status). A per-round row gives the expansions, contractions
+and blocked moves during the round, then the contracted / expanded particles
+and remaining hole nodes when it ended; a run stopped by a limit ends with a
+row marked incomplete.
 
 In the browser, `planar.html` has step / play / run to end, replay, shape
 editing, and a particle inspector showing exactly what a particle senses and
-which line of the pseudocode fires.
+which line of the pseudocode fires. The status panel shows the contracted and
+expanded counts, hole nodes left, the last round's expansions and
+contractions, and the last event in words, so stepping and replaying show
+what just happened. The page lists the paper model's assumptions separately
+from the 3D demo.
 
 ## 3D demo: what moved where
 
@@ -122,10 +137,12 @@ cd rust
 cargo test --release
 ```
 
-38 tests: the 3D cavity fills (with occupancy/wall consistency checks every
-50 frames) and the planar model (hand-worked `ring6` step, legality of every
-move, connectivity invariant, LESC/CHLE equivalence on hole-free shapes,
-reproducibility, and fixtures for the deviations described in docs/chle.md).
+46 tests: the 3D cavity fills (with occupancy/wall consistency checks every
+50 frames, expansion order of push chains, round counting) and the planar
+model (hand-worked `ring6` step, legality of every move, expansion and
+contraction collisions, connectivity invariant, LESC/CHLE equivalence on
+hole-free shapes, reproducibility, step limit, per-round status adding up to
+the run totals, and fixtures for the deviations described in docs/chle.md).
 
 Native vs Wasm parity (after `./build.sh`):
 
@@ -135,7 +152,7 @@ node tests/wasm-parity.mjs     # 42/42 identical
 
 ## 3D demo: behaviour changes from the JS version
 
-The port is line-for-line faithful except for three deliberate changes:
+The port is line-for-line faithful except for these deliberate changes:
 
 1. **`solidify()` bug fixed.** The JS version did `this.x = this.sourceX`.
    Any particle that had already moved at least once jumped back to the cell
@@ -149,6 +166,22 @@ The port is line-for-line faithful except for three deliberate changes:
 3. **Unbiased shuffle.** `sort(() => Math.random() - 0.5)` is a biased
    shuffle; Rust uses Fisher–Yates with a seeded generator, so a run can be
    reproduced by passing the same seed to `new SilbotEngine(size, seed)`.
+4. **Push chains expand outward from the funnel.** Previously every particle
+   on a push chain started expanding in the same frame, so particles in the
+   middle expanded although nothing was expanded toward them, and after
+   backtracking the chain could restart mid-way. Now the route is searched
+   first (with backtracking, nothing moves yet); then only the pushed particle
+   expands, and each next particle expands once the one behind it is fully
+   expanded toward its node. Contractions then run back from the free end.
+   Fills take about 43% more simulated time (small cavity, seed 3: 285k ->
+   409k frames; big, seed 7, 2 funnels: 434k -> 621k) and pack the same
+   number of particles.
+5. **Rounds and particle states.** A round lasts as long as one expansion or
+   contraction, so every particle can act once in it (the paper's
+   definition), independent of frame rate and the speed slider. The panel
+   shows the round number, how many particles expanded and contracted in the
+   last round, and how many are expanded / contracted now (with the phase of
+   the expanded ones). The event log gets one line per round with moves.
 
 Also fixed: the missing `>` on `</html>` in index.html, and log messages are
 inserted as text rather than `innerHTML`.

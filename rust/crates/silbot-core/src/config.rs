@@ -61,6 +61,12 @@ pub const CHANNEL_COUNT: usize = CHANNEL_COLORS.len();
 
 pub const AGENT_SPEED: f64 = 1.2;
 pub const SPHERE_RADIUS: f64 = 0.44;
+/// Simulated seconds one action (an expansion or a contraction) takes. This is
+/// also the length of one round: every particle can be activated and finish
+/// one action within it.
+pub const ROUND_DURATION: f64 = 1.0 / (AGENT_SPEED * 2.0);
+/// Upper bound on simulation steps per rendered frame at high speed.
+pub const MAX_STEPS_PER_FRAME: u32 = 32;
 
 pub const BACKGROUND: u32 = 0xeef2f5;
 pub const BACKGROUND_DARK: u32 = 0x0f172a;

@@ -23,6 +23,11 @@ export class PlanarEngine {
   particle_count(): number;
   last_event_json(): string;
   /**
+   * The most recently ended round: its moves and the configuration when it
+   * ended ("null" before the first round ends).
+   */
+  last_round_json(): string;
+  /**
    * spec: preset | random:N,H,SEED | ASCII art | "q,r q,r ...".
    * algo: chle|lesc · sched: async|seq · walls: occupied|contracted ·
    * contract: any-empty|in-only · delay: async Act deferral (0 = none).
@@ -56,6 +61,12 @@ export class SilbotEngine {
    * New log lines, joined by '\n' (empty string if none).
    */
   drain_logs(): string;
+  /**
+   * The last completed round: [round number, particles that expanded in
+   * it, particles that contracted in it, expanded particles at its end,
+   * contracted particles at its end].
+   */
+  last_round(): Uint32Array;
   wall_color(): number;
   agent_color(id: number): number;
   agent_count(): number;
@@ -63,6 +74,16 @@ export class SilbotEngine {
   block_width(): number;
   block_height(): number;
   funnel_count(): number;
+  /**
+   * Number of completed rounds. A round lasts as long as one expansion or
+   * contraction, so every particle can act once in it.
+   */
+  round_number(): number;
+  /**
+   * State counts ordered as contracted, expanding, waiting,
+   * finishing expansion, contracting, and solidified.
+   */
+  state_counts(): Uint32Array;
   /**
    * Ids of agents created since the last call (create a mesh for each).
    */
@@ -123,6 +144,7 @@ export interface InitOutput {
   readonly planarengine_inspect_json: (a: number, b: number) => [number, number];
   readonly planarengine_is_finished: (a: number) => number;
   readonly planarengine_last_event_json: (a: number) => [number, number];
+  readonly planarengine_last_round_json: (a: number) => [number, number];
   readonly planarengine_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => [number, number, number];
   readonly planarengine_particle_at: (a: number, b: number, c: number) => number;
   readonly planarengine_particle_count: (a: number) => number;
@@ -149,19 +171,22 @@ export interface InitOutput {
   readonly silbotengine_funnel_count: (a: number) => number;
   readonly silbotengine_is_auto_filling: (a: number) => number;
   readonly silbotengine_is_simulation_complete: (a: number) => number;
+  readonly silbotengine_last_round: (a: number) => [number, number];
   readonly silbotengine_new: (a: number, b: number, c: number) => number;
   readonly silbotengine_place_funnel_at_structure_node: (a: number, b: number) => [number, number];
   readonly silbotengine_remove_funnels: (a: number) => void;
+  readonly silbotengine_round_number: (a: number) => number;
   readonly silbotengine_set_auto_fill: (a: number, b: number) => void;
   readonly silbotengine_set_speed: (a: number, b: number) => void;
   readonly silbotengine_size_name: (a: number) => [number, number];
+  readonly silbotengine_solidified_count: (a: number) => number;
   readonly silbotengine_sphere_radius: (a: number) => number;
+  readonly silbotengine_state_counts: (a: number) => [number, number];
   readonly silbotengine_structure_colors: (a: number) => [number, number];
   readonly silbotengine_structure_count: (a: number) => number;
   readonly silbotengine_structure_positions: (a: number) => [number, number];
   readonly silbotengine_update: (a: number, b: number) => void;
   readonly silbotengine_wall_color: (a: number) => number;
-  readonly silbotengine_solidified_count: (a: number) => number;
   readonly __wbindgen_export_0: WebAssembly.Table;
   readonly __wbindgen_free: (a: number, b: number, c: number) => void;
   readonly __wbindgen_malloc: (a: number, b: number) => number;

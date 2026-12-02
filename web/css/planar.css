@@ -53,7 +53,10 @@ body.editing #lattice { cursor: crosshair; }
 
 /* panel scrolls on this page: it holds more controls than the 3D one */
 body.planar #ui-overlay { overflow-y: auto; gap: 10px; }
-body.planar #ui-overlay p.model-note { font-size: 12.5px; line-height: 1.45; }
+body.planar #ui-overlay .model-note,
+body.planar #ui-overlay .model-note p { font-size: 12.5px; line-height: 1.45; color: var(--text-muted); }
+.model-note ul { margin: 4px 0 6px; padding-left: 18px; }
+.model-note li { margin: 2px 0; }
 .model-note a { color: var(--text-heading); }
 
 details summary {
@@ -113,8 +116,9 @@ input[type="range"] { width: 100%; }
   #lattice { inset: 0 0 50vh 0; width: 100vw; height: 50vh; }
   body.planar #ui-overlay { height: 50vh; }
   #legend { bottom: calc(50vh + 8px); }
-  /* styles.css hides the first panel paragraph on phones; keep the model note */
-  body.planar #ui-overlay > p.model-note { display: block; }
+  /* styles.css hides the first panel paragraph on phones (the 3D page's
+     shift-click hint); on this page that paragraph is the verdict */
+  body.planar #ui-overlay > p:nth-of-type(1) { display: block; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }

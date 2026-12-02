@@ -2,7 +2,7 @@
 //!
 //!   silbot presets
 //!   silbot show  SPEC [options]          every particle's view and eligible move
-//!   silbot run   SPEC [options] [--json] [--trace FILE] [--final]
+//!   silbot run   SPEC [options] [--json] [--trace FILE] [--rounds FILE] [--progress] [--final]
 //!   silbot sweep SPEC --seeds A..B [options] [--json]
 //!   silbot cavity3d [--size big|small] [--seed N] [--funnels K]
 //!
@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use silbot_core::planar::lattice::DIRS;
-use silbot_core::planar::sim::{Options, PlanarSim, Status};
+use silbot_core::planar::sim::{Options, PlanarSim, RoundStat, Status};
 use silbot_core::planar::spec;
 use silbot_core::planar::view::Cell;
 use silbot_core::planar::{Algo, ContractRule, Sched, Walls};
@@ -22,7 +22,7 @@ const USAGE: &str = "\
 usage:
   silbot presets
   silbot show  SPEC [options]
-  silbot run   SPEC [options] [--json] [--trace FILE] [--final]
+  silbot run   SPEC [options] [--json] [--trace FILE] [--rounds FILE] [--progress] [--final]
   silbot sweep SPEC --seeds A..B [options] [--json]
   silbot cavity3d [--size big|small] [--seed N] [--funnels K]
 
@@ -33,7 +33,13 @@ options  --algo chle|lesc            (default chle)
          --walls occupied|contracted (default occupied: what bounds a hole)
          --contract any-empty|in-only (default any-empty: when an expanded particle contracts)
          --delay K                   (async only, default 0: defer each Act with prob. K/(K+1))
-         --max-rounds N              (default 4n^2+100)";
+         --max-rounds N              (default 4n^2+100)
+         --max-steps N               (default none: stop after N scheduler events, Looks + Acts)
+run      --trace FILE                every event, per-round status and final status as JSON
+         --rounds FILE               per-round compaction status as CSV
+         --progress                  print the per-round compaction status
+         --final                     draw the final configuration
+         --json                      print the final status as JSON";
 
 struct Args {
     pos: Vec<String>,
@@ -46,7 +52,7 @@ fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1).peekable();
     while let Some(a) = it.next() {
         if let Some(name) = a.strip_prefix("--") {
-            let boolean = matches!(name, "json" | "final" | "help");
+            let boolean = matches!(name, "json" | "final" | "help" | "progress");
             let v = if boolean { "true".to_string() } else { it.next().ok_or(format!("--{name} needs a value"))? };
             flags.insert(name.to_string(), v);
         } else {
@@ -89,6 +95,9 @@ fn options(a: &Args) -> Result<Options, String> {
     if let Some(v) = get("max-rounds") {
         o.max_rounds = v.parse().map_err(|_| format!("bad --max-rounds {v}"))?;
     }
+    if let Some(v) = get("max-steps") {
+        o.max_steps = v.parse().map_err(|_| format!("bad --max-steps {v}"))?;
+    }
     Ok(o)
 }
 
@@ -117,13 +126,30 @@ fn print_status(st: &Status) {
     println!("result       : {}", st.verdict());
     println!("finished     : {:?} after {} events, {} rounds", st.finish, st.events, st.rounds);
     println!("particles    : {} ({} expanded)", st.particles, st.expanded);
-    println!("leaders      : {:?} (in Π: {})", st.contracted, st.leaders_in_pi);
+    if st.contracted.len() <= 6 {
+        println!("leaders      : {:?} (in Π: {})", st.contracted, st.leaders_in_pi);
+    } else {
+        println!("leaders      : {} contracted particles left (in Π: {})", st.contracted.len(), st.leaders_in_pi);
+    }
     println!("hole nodes   : {} (compacted: {})", st.in_nodes, st.compacted);
     println!("connectivity : {} violation(s){}", st.violations,
         st.first_violation.as_ref().map(|v| format!(", first at event {}: {}", v.event, v.what)).unwrap_or_default());
-    println!("moves        : {} expansions, {} contractions, {} blocked expansions", st.expansions, st.contractions, st.blocked_expansions);
+    println!("moves        : {} expansions, {} contractions, {} blocked expansions, {} blocked contractions",
+        st.expansions, st.contractions, st.blocked_expansions, st.blocked_contractions);
     if st.line9_anomalies > 0 {
         println!("note         : line 9 saw >1 hole node {} time(s)", st.line9_anomalies);
+    }
+}
+
+/// Per-round compaction status: moves in the round, then the configuration
+/// when it ended.
+fn print_rounds(rounds: &[RoundStat]) {
+    println!("\n{:>6} {:>7} | {:>6} {:>8} {:>7} | {:>10} {:>8} {:>10}",
+        "round", "events", "expand", "contract", "blocked", "contracted", "expanded", "hole nodes");
+    for r in rounds {
+        println!("{:>6} {:>7} | {:>6} {:>8} {:>7} | {:>10} {:>8} {:>10}{}",
+            r.round, r.events, r.expansions, r.contractions, r.blocked_expansions + r.blocked_contractions,
+            r.contracted, r.expanded, r.in_nodes, if r.complete { "" } else { "  (stopped mid-round)" });
     }
 }
 
@@ -165,12 +191,25 @@ fn cmd_run(a: &Args) -> Result<bool, String> {
     let (nodes, label) = load_spec(spec_s)?;
     let mut o = options(a)?;
     let trace = a.flags.get("trace").cloned();
+    let rounds_csv = a.flags.get("rounds").cloned();
+    let progress = a.flags.contains_key("progress");
     o.record = trace.is_some();
+    o.record_rounds = trace.is_some() || rounds_csv.is_some() || progress;
     let mut sim = PlanarSim::new(nodes, o)?;
     let st = sim.run(None);
     if let Some(path) = trace {
         std::fs::write(&path, sim.trace_json(&label)).map_err(|e| format!("{path}: {e}"))?;
-        eprintln!("trace written to {path} ({} events)", st.events);
+        eprintln!("trace written to {path} ({} events, {} rounds)", st.events, sim.round_log().len());
+    }
+    if let Some(path) = rounds_csv {
+        let mut csv = String::from(RoundStat::CSV_HEADER);
+        csv.push('\n');
+        for r in sim.round_log() {
+            csv.push_str(&r.to_csv());
+            csv.push('\n');
+        }
+        std::fs::write(&path, csv).map_err(|e| format!("{path}: {e}"))?;
+        eprintln!("per-round status written to {path} ({} rounds)", sim.round_log().len());
     }
     if a.flags.contains_key("json") {
         println!("{}", st.to_json());
@@ -179,6 +218,9 @@ fn cmd_run(a: &Args) -> Result<bool, String> {
         println!("SILBOT planar · {} · {} scheduler · seed {} · walls={} · contract={}",
             o.algo.name().to_uppercase(), o.sched.name(), o.seed, o.walls.name(), o.contract.name());
         print_status(&st);
+        if progress {
+            print_rounds(sim.round_log());
+        }
         if a.flags.contains_key("final") {
             println!("\n{}", draw(&mut sim));
         }
@@ -241,7 +283,8 @@ fn cmd_cavity3d(a: &Args) -> Result<bool, String> {
     }
     println!("3D cavity fill (gravity-driven demo; NOT the paper's CHLE)");
     println!("size {} · seed {seed} · funnels {placed}", size.name());
-    println!("complete {} after {frames} frames of 1/60 s simulated time", sim.is_simulation_complete());
+    println!("complete {} after {frames} frames of 1/60 s simulated time ({} rounds)",
+        sim.is_simulation_complete(), sim.round_number());
     println!("particles packed {}", sim.solidified_count());
     Ok(sim.is_simulation_complete())
 }

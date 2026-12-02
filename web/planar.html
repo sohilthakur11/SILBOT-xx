@@ -24,12 +24,17 @@
       <button id="btn-theme" class="theme-toggle" type="button">🌙 Dark</button>
     </div>
 
-    <p class="model-note">
-      The paper’s model: particles on a flat triangular lattice, no memory beyond
-      contracted/expanded, no communication, 2-hop vision, fully asynchronous.
-      Hole sensing (exterior awareness) is supplied by the simulator.
-      This is separate from the <a href="index.html">3D cavity demo</a>, which does not run CHLE.
-    </p>
+    <div class="model-note">
+      <p>Paper model (D’Angelo et al., AAMAS 2020). Its assumptions:</p>
+      <ul>
+        <li>Flat triangular lattice; a particle is contracted (one node) or expanded (node + edge), with no other memory and no communication.</li>
+        <li>2-hop vision; each visible empty node is known to be a hole node (<i>in</i>) or exterior (<i>out</i>). This exterior awareness is supplied by the simulator.</li>
+        <li>No common orientation or chirality: each particle gets its own seeded frame.</li>
+        <li>Asynchronous: Look and Act are separate events, so a particle can act on a stale view. The scheduler is a fair, seeded random adversary.</li>
+        <li>Every move is checked: occupied + semi-occupied nodes must stay connected.</li>
+      </ul>
+      <p>This is a separate mode from the <a href="index.html">3D cavity demo</a>, which is gravity-driven filling and does not run CHLE.</p>
+    </div>
 
     <details open>
       <summary>Configuration</summary>

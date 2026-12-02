@@ -18,4 +18,4 @@ mod tests;
 
 pub use rules::{Algo, ContractRule};
 pub use oracle::Walls;
-pub use sim::{Finish, Options, PlanarSim, Sched, Status};
+pub use sim::{Finish, Options, PlanarSim, RoundStat, Sched, Status};

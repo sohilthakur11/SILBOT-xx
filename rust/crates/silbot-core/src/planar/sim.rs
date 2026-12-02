@@ -58,8 +58,14 @@ pub struct Options {
     pub contract: ContractRule,
     /// Stop (incomplete) after this many paper rounds.
     pub max_rounds: u64,
+    /// Stop (incomplete) after this many scheduler events (Looks and Acts).
+    /// 0 = no step limit.
+    pub max_steps: u64,
     /// Keep every event in memory (needed for trace export).
     pub record: bool,
+    /// Keep one [`RoundStat`] per round in memory (needed for the per-round
+    /// compaction export). The last round is always available.
+    pub record_rounds: bool,
     /// Async only: when a particle with a committed action is scheduled, it
     /// defers the Act with probability delay/(delay+1). Larger values make
     /// views staler (the paper allows arbitrary finite delays).
@@ -75,7 +81,9 @@ impl Options {
             walls: Walls::Occupied,
             contract: ContractRule::AnyEmpty,
             max_rounds: 0, // 0 = automatic: 4 n^2 + 100 (Theorem 5.1 gives O(n^2))
+            max_steps: 0,
             record: false,
+            record_rounds: false,
             delay: 0,
         }
     }
@@ -163,6 +171,80 @@ pub enum Finish {
     Quiescent,
     /// Round limit reached.
     Limit,
+    /// Step (event) limit reached.
+    StepLimit,
+}
+
+impl Finish {
+    pub fn name(self) -> &'static str {
+        match self {
+            Finish::Running => "running",
+            Finish::Quiescent => "quiescent",
+            Finish::Limit => "limit",
+            Finish::StepLimit => "step-limit",
+        }
+    }
+}
+
+/// Compaction progress over one round: what moved during it and the
+/// configuration when it ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoundStat {
+    /// 1-based round number.
+    pub round: u64,
+    /// False only for the final, interrupted round of a finished run.
+    pub complete: bool,
+    /// Number of events so far when the round ended.
+    pub events: u64,
+    /// Moves that happened during the round.
+    pub expansions: u64,
+    pub contractions: u64,
+    pub blocked_expansions: u64,
+    pub blocked_contractions: u64,
+    /// Configuration when the round ended.
+    pub contracted: usize,
+    pub expanded: usize,
+    pub in_nodes: usize,
+}
+
+impl RoundStat {
+    pub const CSV_HEADER: &'static str =
+        "round,complete,events,expansions,contractions,blocked_expansions,blocked_contractions,contracted,expanded,in_nodes";
+
+    pub fn to_csv(&self) -> String {
+        format!(
+            "{},{},{},{},{},{},{},{},{},{}",
+            self.round,
+            self.complete,
+            self.events,
+            self.expansions,
+            self.contractions,
+            self.blocked_expansions,
+            self.blocked_contractions,
+            self.contracted,
+            self.expanded,
+            self.in_nodes
+        )
+    }
+
+    pub fn to_json(&self) -> String {
+        format!(
+            concat!(
+                r#"{{"round":{},"complete":{},"events":{},"expansions":{},"contractions":{},"#,
+                r#""blocked_expansions":{},"blocked_contractions":{},"contracted":{},"expanded":{},"in_nodes":{}}}"#
+            ),
+            self.round,
+            self.complete,
+            self.events,
+            self.expansions,
+            self.contractions,
+            self.blocked_expansions,
+            self.blocked_contractions,
+            self.contracted,
+            self.expanded,
+            self.in_nodes
+        )
+    }
 }
 
 /// Outcome of a run, checked against Theorem 5.1.
@@ -183,6 +265,7 @@ pub struct Status {
     pub expansions: u64,
     pub contractions: u64,
     pub blocked_expansions: u64,
+    pub blocked_contractions: u64,
     pub line9_anomalies: u64,
 }
 
@@ -199,6 +282,9 @@ impl Status {
         let mut v = Vec::new();
         if self.finish == Finish::Limit {
             v.push("round-limit".to_string());
+        }
+        if self.finish == Finish::StepLimit {
+            v.push("step-limit".to_string());
         }
         if self.violations > 0 {
             v.push("connectivity-violated".into());
@@ -228,15 +314,11 @@ impl Status {
                 r#"{{"success":{},"verdict":{},"finish":{},"events":{},"rounds":{},"particles":{},"#,
                 r#""leaders":{},"expanded":{},"in_nodes":{},"leaders_in_pi":{},"compacted":{},"#,
                 r#""connectivity_violations":{},"first_violation":{},"expansions":{},"contractions":{},"#,
-                r#""blocked_expansions":{},"line9_anomalies":{}}}"#
+                r#""blocked_expansions":{},"blocked_contractions":{},"line9_anomalies":{}}}"#
             ),
             self.success(),
             esc(&self.verdict()),
-            esc(match self.finish {
-                Finish::Running => "running",
-                Finish::Quiescent => "quiescent",
-                Finish::Limit => "limit",
-            }),
+            esc(self.finish.name()),
             self.events,
             self.rounds,
             self.particles,
@@ -250,6 +332,7 @@ impl Status {
             self.expansions,
             self.contractions,
             self.blocked_expansions,
+            self.blocked_contractions,
             self.line9_anomalies
         )
     }
@@ -280,7 +363,13 @@ pub struct PlanarSim {
     expansions: u64,
     contractions: u64,
     blocked_expansions: u64,
+    blocked_contractions: u64,
     line9_anomalies: u64,
+
+    /// Moves in the round that is in progress.
+    round_moves: RoundStat,
+    last_round: Option<RoundStat>,
+    round_log: Vec<RoundStat>,
 }
 
 impl PlanarSim {
@@ -323,7 +412,11 @@ impl PlanarSim {
             expansions: 0,
             contractions: 0,
             blocked_expansions: 0,
+            blocked_contractions: 0,
             line9_anomalies: 0,
+            round_moves: RoundStat::default(),
+            last_round: None,
+            round_log: Vec::new(),
         };
         sim.refresh_holes();
         Ok(sim)
@@ -354,6 +447,14 @@ impl PlanarSim {
     }
     pub fn last_event(&self) -> Option<&Event> {
         self.last_event.as_ref()
+    }
+    /// The most recently ended round (None before the first one ends).
+    pub fn last_round(&self) -> Option<RoundStat> {
+        self.last_round
+    }
+    /// One entry per round (needs `opts.record_rounds`).
+    pub fn round_log(&self) -> &[RoundStat] {
+        &self.round_log
     }
     pub fn particle_at(&self, h: Hex) -> Option<usize> {
         self.occ.get(&h).copied()
@@ -460,10 +561,12 @@ impl PlanarSim {
                     .is_some_and(|&j| self.particles[j].exp == Some(opposite(dir)));
                 if taken || self.particles[i].exp.is_some() {
                     self.blocked_expansions += 1;
+                    self.round_moves.blocked_expansions += 1;
                     self.push(i, EventKind::ExpandBlocked { dir });
                 } else {
                     self.particles[i].exp = Some(dir);
                     self.expansions += 1;
+                    self.round_moves.expansions += 1;
                     self.holes_dirty = true; // matters for walls = contracted
                     self.push(i, EventKind::Expand { dir, rule: pending.rule });
                     self.check_invariants();
@@ -473,6 +576,8 @@ impl PlanarSim {
                 let p = &self.particles[i];
                 let (from, to) = (p.node, p.target().expect("contract while contracted"));
                 if self.occ.contains_key(&to) {
+                    self.blocked_contractions += 1;
+                    self.round_moves.blocked_contractions += 1;
                     self.push(i, EventKind::ContractBlocked { to });
                 } else {
                     self.occ.remove(&from);
@@ -481,6 +586,7 @@ impl PlanarSim {
                     p.node = to;
                     p.exp = None;
                     self.contractions += 1;
+                    self.round_moves.contractions += 1;
                     self.holes_dirty = true;
                     self.push(i, EventKind::Contract { from, to });
                     self.check_invariants();
@@ -497,7 +603,38 @@ impl PlanarSim {
                 self.rounds += 1;
                 self.done_this_round.iter_mut().for_each(|d| *d = false);
                 self.done_count = 0;
+                self.close_round(true);
             }
+        }
+    }
+
+    /// Record the round that just ended (or, with `complete == false`, the
+    /// interrupted round of a run that has finished).
+    fn close_round(&mut self, complete: bool) {
+        self.refresh_holes();
+        let expanded = self.particles.iter().filter(|p| p.exp.is_some()).count();
+        let stat = RoundStat {
+            round: if complete { self.rounds } else { self.rounds + 1 },
+            complete,
+            events: self.events,
+            contracted: self.particles.len() - expanded,
+            expanded,
+            in_nodes: self.holes.len(),
+            ..self.round_moves
+        };
+        self.round_moves = RoundStat::default();
+        self.last_round = Some(stat);
+        if self.opts.record_rounds {
+            self.round_log.push(stat);
+        }
+    }
+
+    /// Stop the run. A round cut short by the stop is recorded as incomplete,
+    /// so the per-round moves always add up to the run's totals.
+    fn finish_with(&mut self, why: Finish) {
+        self.finish = why;
+        if self.events > self.last_round.map_or(0, |r| r.events) {
+            self.close_round(false);
         }
     }
 
@@ -517,16 +654,20 @@ impl PlanarSim {
         if self.order_pos >= self.order.len() {
             // End of a pass: termination checks, then a fresh fair order.
             if !self.order.is_empty() && self.is_quiescent() {
-                self.finish = Finish::Quiescent;
+                self.finish_with(Finish::Quiescent);
                 return false;
             }
             if self.rounds >= self.opts.max_rounds {
-                self.finish = Finish::Limit;
+                self.finish_with(Finish::Limit);
                 return false;
             }
             self.order = (0..self.particles.len()).collect();
             self.rng.shuffle(&mut self.order);
             self.order_pos = 0;
+        }
+        if self.opts.max_steps > 0 && self.events >= self.opts.max_steps {
+            self.finish_with(Finish::StepLimit);
+            return false;
         }
         let i = self.order[self.order_pos];
         self.order_pos += 1;
@@ -639,6 +780,7 @@ impl PlanarSim {
             expansions: self.expansions,
             contractions: self.contractions,
             blocked_expansions: self.blocked_expansions,
+            blocked_contractions: self.blocked_contractions,
             line9_anomalies: self.line9_anomalies,
         }
     }
@@ -660,11 +802,14 @@ impl PlanarSim {
         v
     }
 
-    /// Full trace as JSON (needs `opts.record`).
+    /// Full trace as JSON: options, initial configuration, every event (needs
+    /// `opts.record`), per-round compaction status (needs `opts.record_rounds`)
+    /// and the final status.
     pub fn trace_json(&mut self, spec_label: &str) -> String {
         let st = self.status().to_json();
         let o = &self.opts;
         let events: Vec<String> = self.log.iter().map(Event::to_json).collect();
+        let rounds: Vec<String> = self.round_log.iter().map(RoundStat::to_json).collect();
         let orients: Vec<String> = self
             .particles
             .iter()
@@ -673,8 +818,8 @@ impl PlanarSim {
         format!(
             concat!(
                 "{{\"model\":\"SILBOT planar (D'Angelo et al., AAMAS 2020)\",\"spec\":{},",
-                "\"options\":{{\"algo\":{},\"sched\":{},\"seed\":{},\"walls\":{},\"contract\":{},\"max_rounds\":{},\"delay\":{}}},",
-                "\"dirs\":{},\"initial\":{},\"orientations\":[{}],\"events\":[\n{}\n],\"status\":{}}}\n"
+                "\"options\":{{\"algo\":{},\"sched\":{},\"seed\":{},\"walls\":{},\"contract\":{},\"max_rounds\":{},\"max_steps\":{},\"delay\":{}}},",
+                "\"dirs\":{},\"initial\":{},\"orientations\":[{}],\"events\":[\n{}\n],\"rounds\":[\n{}\n],\"status\":{}}}\n"
             ),
             esc(spec_label),
             esc(o.algo.name()),
@@ -683,11 +828,13 @@ impl PlanarSim {
             esc(o.walls.name()),
             esc(o.contract.name()),
             o.max_rounds,
+            o.max_steps,
             o.delay,
             hexes(&DIRS),
             hexes(&self.initial),
             orients.join(","),
             events.join(",\n"),
+            rounds.join(",\n"),
             st
         )
     }

@@ -24,8 +24,17 @@
     <p class="mode-link">This 3D demo is gravity-driven cavity filling and does not run the paper’s algorithm.
       <a href="planar.html">Open the planar paper model (CHLE)</a>.</p>
     <div class="stats-container">
+        <p>Round: <span id="round-number" class="stat">0</span></p>
         <p>Active Agents: <span id="agent-count" class="stat">0</span></p>
         <p>Solidified Walls: <span id="sim-step" class="stat">0</span></p>
+        <p>In that round &ndash; expanded: <span id="round-expanded" class="stat">0</span>, contracted: <span id="round-contracted" class="stat">0</span></p>
+        <p>Particles now &ndash; expanded: <span id="now-expanded" class="stat">0</span>, contracted: <span id="now-contracted" class="stat">0</span></p>
+        <div class="particle-states" aria-label="Expanded particles by phase">
+          <span>Expanding <b id="state-expanding">0</b></span>
+          <span>Waiting on occupied node <b id="state-waiting">0</b></span>
+          <span>Finishing expansion <b id="state-finishing-expansion">0</b></span>
+          <span>Contracting <b id="state-contracting">0</b></span>
+        </div>
     </div>
 
     <div id="controls">

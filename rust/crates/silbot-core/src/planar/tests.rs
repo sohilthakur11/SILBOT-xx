@@ -316,6 +316,74 @@ fn walls_contracted_relabels_holes() {
     assert!(s.hole_set().is_empty(), "after one expansion the hole leaks through the expanded node");
 }
 
+// ------------------------------------------------------- step limit, per-round status
+
+/// CLI `--max-steps N`: the run stops after exactly N scheduler events.
+#[test]
+fn step_limit_stops_after_exactly_n_events() {
+    for sched in [Sched::Async, Sched::Sequential] {
+        let mut o = opts(Algo::Chle, sched, 3);
+        o.max_steps = 25;
+        let mut s = sim("annulus", o);
+        let st = s.run(None);
+        assert_eq!(st.finish, Finish::StepLimit, "{sched:?}");
+        assert_eq!(st.events, 25);
+        assert!(st.verdict().contains("step-limit"));
+        assert!(!s.step(), "a stopped run stays stopped");
+        assert_eq!(s.events(), 25);
+    }
+}
+
+/// The per-round export adds up: summing the moves of every round gives
+/// the run's totals, rounds are numbered 1, 2, 3, ..., only the last one may
+/// be cut short, and the last row matches the final status.
+#[test]
+fn round_log_adds_up_to_the_run_totals() {
+    for spec_s in ["ring6", "hex3-hole7", "annulus", "hex2"] {
+        for sched in [Sched::Async, Sched::Sequential] {
+            for (seed, max_steps) in [(1, 0), (2, 0), (5, 40)] {
+                let mut o = opts(Algo::Chle, sched, seed);
+                o.record = false;
+                o.record_rounds = true;
+                o.max_steps = max_steps;
+                let mut s = sim(spec_s, o);
+                let st = s.run(None);
+                let log = s.round_log();
+                let what = format!("{spec_s} {sched:?} seed {seed} max_steps {max_steps}");
+                assert!(!log.is_empty(), "{what}");
+                assert_eq!(log.iter().map(|r| r.expansions).sum::<u64>(), st.expansions, "{what}");
+                assert_eq!(log.iter().map(|r| r.contractions).sum::<u64>(), st.contractions, "{what}");
+                assert_eq!(log.iter().map(|r| r.blocked_expansions).sum::<u64>(), st.blocked_expansions, "{what}");
+                assert_eq!(log.iter().map(|r| r.blocked_contractions).sum::<u64>(), st.blocked_contractions, "{what}");
+                for (k, r) in log.iter().enumerate() {
+                    assert_eq!(r.round, k as u64 + 1, "{what}");
+                    assert!(r.complete || k + 1 == log.len(), "{what}: only the last round may be cut short");
+                    assert_eq!(r.contracted + r.expanded, st.particles, "{what}");
+                }
+                assert_eq!(log.iter().filter(|r| r.complete).count() as u64, st.rounds, "{what}");
+                let last = log.last().unwrap();
+                assert_eq!(Some(*last), s.last_round(), "{what}");
+                assert_eq!(last.events, st.events, "{what}");
+                assert_eq!(last.in_nodes, st.in_nodes, "{what}");
+                assert_eq!(last.contracted, st.contracted.len(), "{what}");
+                if st.success() {
+                    assert_eq!(last.in_nodes, 0, "{what}");
+                }
+            }
+        }
+    }
+}
+
+/// Recording rounds must not change the run itself.
+#[test]
+fn recording_rounds_does_not_change_the_run() {
+    let mut a = opts(Algo::Chle, Sched::Async, 11);
+    a.record = false;
+    let mut b = a.clone();
+    b.record_rounds = true;
+    assert_eq!(sim("annulus", a).run(None).to_json(), sim("annulus", b).run(None).to_json());
+}
+
 #[test]
 fn line_and_dirs_sanity() {
     assert_eq!(DIRS.len(), 6);

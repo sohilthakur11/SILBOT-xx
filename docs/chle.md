@@ -15,6 +15,17 @@ may contain a full proof of Theorem 5.1 and corrected rules (see section 6).
 `silbot_core::planar`). The 3D gravity-driven cavity demo (`index.html`)
 does **not** implement CHLE and does not claim to.
 
+**Status against the task list**
+
+| Task list item | Where |
+|---|---|
+| ☑ First exercise: small configuration with one hole, each particle's observation and eligible move, a legal step by hand | Section 3 (`ring6`); `silbot show ring6`; tests `ring6_initial_observations_match_hand_trace`, `ring6_first_step_is_legal` |
+| ☑ Stage 1, Rust/Wasm: lattice/occupancy primitives, CHLE's local rules, asynchronous event schedule | `planar/lattice.rs`, `view.rs`, `oracle.rs`, `rules.rs`, `sim.rs`; `PlanarEngine` in `wasm.rs` |
+| ☑ Stage 1 tests: legal moves, collisions, connectivity, hole elimination | `every_move_is_legal_on_all_presets`, `same_edge_expansion_conflict`, `contraction_conflict_on_shared_target`, `connectivity_never_breaks_in_any_tested_run`, `invariant_checker_catches_a_disconnecting_move`, `small_hole_presets_always_succeed` |
+| ☑ Stage 1: reconcile PR #2 before using its movement changes | Section 7 |
+| ☑ Stage 2, CLI: initial configuration, mode, schedule seed, step limit; export particle events and compaction status | `silbot run SPEC --algo --sched --seed --max-steps --max-rounds`; `--trace` (events + per-round status + final status), `--rounds` (CSV), `--progress`, `--json` |
+| ☑ Stage 3, web: planar paper-model view, local-neighbourhood inspection, replay, assumptions labelled separately from the 3D mode | `web/planar.html` (inspector, replay slider, last-event and per-round status, assumptions list); `index.html` links to it and says it does not run CHLE |
+
 ---
 
 ## 1. Model assumptions and how they are implemented
@@ -189,25 +200,61 @@ introduced in `ec5caae` and removed again in `6bf151b`; the head moves particles
 down and sideways only. CHLE is an independent mode and takes nothing from
 PR #2's movement code.
 
+Since then, the 3D push chain has been made consistent with the expansion /
+contraction semantics used here: a route is searched first (with
+backtracking, nothing moves yet), then only the pushed particle expands, and
+each next particle expands only once the particle behind it is fully
+expanded toward its node. Previously the whole chain started in the same
+frame, so particles in the middle expanded with nothing expanded toward
+them. The 3D demo also reports rounds (one action per particle per round)
+and how many particles expanded and contracted in each. Tests:
+`expansion_wave_starts_at_the_pushed_particle`,
+`no_particle_expands_without_being_pointed` (whole fill),
+`round_status_counts_expansions_and_contractions`.
+
 ## 8. Reproducing
 
 ```sh
 cd rust
-cargo test --release                       # 38 tests (3D + planar)
+cargo test --release                       # 46 tests (3D + planar)
 cargo build --release                      # builds the `silbot` CLI
 ./target/release/silbot presets
 ./target/release/silbot show ring6         # every particle's view and eligible move
-./target/release/silbot run annulus --seed 4 --final --trace annulus4.json
+./target/release/silbot run ring6 --sched seq --seed 1 --progress --final
+./target/release/silbot run annulus --seed 4 --final --trace annulus4.json --rounds annulus4.csv
+./target/release/silbot run annulus --max-steps 500    # step limit
 ./target/release/silbot sweep hex3-hole7 --seeds 1..100 --sched seq
 cd .. && ./build.sh                        # web/pkg (Wasm)
 node tests/wasm-parity.mjs                 # native vs Wasm: 42/42 identical
 cd web && python3 -m http.server 8000      # open /planar.html
 ```
 
-Trace format (`--trace`): options, direction table, initial nodes, each
-particle's frame, then one JSON object per event (`look` with the decision and
-rule, `expand`, `expand-blocked`, `contract`, `contract-blocked`) with event
-index and round, and the final status.
+Trace format (`--trace`): options (including `max_rounds` and `max_steps`),
+direction table, initial nodes, each particle's frame, then one JSON object
+per event (`look` with the decision and rule, `expand`, `expand-blocked`,
+`contract`, `contract-blocked`) with event index and round, then one
+compaction-status object per round (`rounds`), and the final status.
+
+Per-round compaction status (`rounds` in the trace, `--rounds FILE` as CSV,
+`--progress` on screen): round number, whether it completed, events so far,
+expansions / contractions / blocked expansions / blocked contractions during
+the round, and the contracted particles, expanded particles and hole nodes
+when it ended. A run stopped by `--max-steps` or `--max-rounds` ends with a
+row marked incomplete, so the rows always add up to the run's totals
+(test `round_log_adds_up_to_the_run_totals`). The final status also counts
+blocked contractions. The step limit stops after exactly N scheduler events
+(`step_limit_stops_after_exactly_n_events`); verdict `step-limit`.
+
+**Checked (2026-11-29).** `cargo test --release`: 46/46 pass. The section 5
+numbers reproduce unchanged (e.g. hex3-hole7 seq 86/100, annulus async
+18/100, two-holes seq 96/100) and the section 6 fixtures still hold; the
+rules were not changed. In a browser (headless Edge, served over HTTP):
+`planar.html` loads, runs ring6 to the same result as the CLI (18 events, 2
+rounds, 2 adjacent leaders), the replay slider rewinds, the inspector shows a
+particle's view and rule, and the native-vs-Wasm matrix of
+`tests/wasm-parity.mjs` gives 42/42 identical statuses; `index.html` places a
+funnel by shift-click, fills, and updates the round / state panel, with no
+console errors.
 
 ## 9. Limitations
 

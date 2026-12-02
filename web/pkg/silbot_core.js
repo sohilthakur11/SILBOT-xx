@@ -269,6 +269,23 @@ export class PlanarEngine {
         }
     }
     /**
+     * The most recently ended round: its moves and the configuration when it
+     * ended ("null" before the first round ends).
+     * @returns {string}
+     */
+    last_round_json() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.planarengine_last_round_json(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * spec: preset | random:N,H,SEED | ASCII art | "q,r q,r ...".
      * algo: chle|lesc · sched: async|seq · walls: occupied|contracted ·
      * contract: any-empty|in-only · delay: async Act deferral (0 = none).
@@ -396,6 +413,18 @@ export class SilbotEngine {
         }
     }
     /**
+     * The last completed round: [round number, particles that expanded in
+     * it, particles that contracted in it, expanded particles at its end,
+     * contracted particles at its end].
+     * @returns {Uint32Array}
+     */
+    last_round() {
+        const ret = wasm.silbotengine_last_round(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
      * @returns {number}
      */
     wall_color() {
@@ -444,6 +473,26 @@ export class SilbotEngine {
     funnel_count() {
         const ret = wasm.silbotengine_funnel_count(this.__wbg_ptr);
         return ret >>> 0;
+    }
+    /**
+     * Number of completed rounds. A round lasts as long as one expansion or
+     * contraction, so every particle can act once in it.
+     * @returns {number}
+     */
+    round_number() {
+        const ret = wasm.silbotengine_round_number(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * State counts ordered as contracted, expanding, waiting,
+     * finishing expansion, contracting, and solidified.
+     * @returns {Uint32Array}
+     */
+    state_counts() {
+        const ret = wasm.silbotengine_state_counts(this.__wbg_ptr);
+        var v1 = getArrayU32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
     }
     /**
      * Ids of agents created since the last call (create a mesh for each).
@@ -518,7 +567,7 @@ export class SilbotEngine {
      * @returns {number}
      */
     solidified_count() {
-        const ret = wasm.planarengine_particle_count(this.__wbg_ptr);
+        const ret = wasm.silbotengine_solidified_count(this.__wbg_ptr);
         return ret >>> 0;
     }
     /**
